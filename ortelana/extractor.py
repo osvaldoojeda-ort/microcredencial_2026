@@ -24,7 +24,7 @@ from .contrato import ExtraccionOrtelana
 from .llm import llamar_con_reintentos
 from .reglas import validar_cuit
 
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"   # Clase 6: v2 suma la intención CONSULTA_CATALOGO (v1 queda para comparar)
 
 
 def cargar_prompt(version: str = PROMPT_VERSION) -> str:

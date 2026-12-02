@@ -8,7 +8,7 @@
 > |---|---|---|---|
 > | **A** | Clase 4 | Workflow encadenado (**Hito 1**) | ✅ Completa |
 > | **B** | Clase 5 | RAG con la normativa comercial | ✅ Completa |
-> | **C** | Clase 6 | Agente con LangGraph (**Hito 2**) | ⏳ Se completa en la Clase 6 |
+> | **C** | Clase 6 | Agente con LangGraph (**Hito 2**) | ✅ Completa |
 
 > Este informe continúa el de la [Entrega 2](ortelana_entrega_2_informe.md). La extracción validada de la Entrega 2 (pasos 2, 4 y 5) pasa a ser **un paso dentro de un workflow** que recorre el journey de la [Entrega 1](ortelana_entrega_1_informe.md) hasta la respuesta al distribuidor.
 >
@@ -18,7 +18,7 @@
 
 ## Parte A — Workflow encadenado (Clase 4 · Hito 1)
 
-> 📌 Entregada en la Clase 4 (Hito 1) y sin cambios desde entonces: los links y los resultados son los de la [práctica de la Clase 4](../../clase_4/). En la Clase 5 el workflow suma el RAG (Parte B) y el lote pasa de 9 a 12 casos.
+> 📌 Entregada en la Clase 4 (Hito 1) y sin cambios desde entonces: los links y los resultados son los de la [práctica de la Clase 4](../../clase_4/). En la Clase 5 el workflow suma el RAG (Parte B) y en la Clase 6 las consultas pasan a un agente (Parte C). El lote pasa de 9 a 12 y después a 16 casos.
 
 ### A.1 — Workflow
 
@@ -138,9 +138,11 @@ Con API key, la última línea dice `LLM (gemini)` y la respuesta la redacta el 
 
 ## Parte B — RAG con la normativa comercial (Clase 5)
 
+> 📌 Entregada en la Clase 5. Los links y los resultados son los de la [práctica de la Clase 5](../../clase_5/). En la Clase 6 la búsqueda en la normativa sigue siendo la misma, pero ahora es **una herramienta del agente** (`buscar_normativa`, Parte C).
+
 > En la Parte A, `CONSULTA_NORMATIVA` se derivaba con un texto fijo (caso 8). Ahora la [normativa comercial](../../clase_2/ortelana_normativa_comercial.md) es una base de conocimiento: el workflow busca las reglas que tienen que ver con la pregunta y el LLM responde **usando solo esas reglas** y citándolas. Es lo que prometía la Matriz de Intenciones de la Entrega 1 (B.4).
 >
-> **Archivos** (en la [práctica de la Clase 5](../)): [ortelana/base_conocimiento.py](../ortelana/base_conocimiento.py) (embeddings y ChromaDB), [ortelana/rag.py](../ortelana/rag.py) (la cadena RAG), [datos/corpus_normativa.json](../datos/corpus_normativa.json) (el corpus), [prompts/rag_v1.txt](../prompts/rag_v1.txt) (el prompt de grounding). En el repositorio de cada grupo esto va en `entrega_3/corpus/` y `entrega_3/rag.py`.
+> **Archivos** (en la [práctica de la Clase 5](../../clase_5/)): [ortelana/base_conocimiento.py](../../clase_5/ortelana/base_conocimiento.py) (embeddings y ChromaDB), [ortelana/rag.py](../../clase_5/ortelana/rag.py) (la cadena RAG), [datos/corpus_normativa.json](../../clase_5/datos/corpus_normativa.json) (el corpus), [prompts/rag_v1.txt](../../clase_5/prompts/rag_v1.txt) (el prompt de grounding). En el repositorio de cada grupo esto va en `entrega_3/corpus/` y `entrega_3/rag.py`.
 
 ### B.1 — Corpus propio
 
@@ -170,7 +172,7 @@ Con API key, la última línea dice `LLM (gemini)` y la respuesta la redacta el 
 | Similitud | Coseno, k = 3 | Se traen 3 candidatos; solo se usan los que superan el umbral |
 | Umbral | **0.35** | Lo que está en la normativa da 0.38 o más; lo que no está, 0.30-0.32 |
 | Orquestación | **LangChain (LCEL)** | `recuperar → ¿hay contexto? → plantilla \| modelo \| parser` |
-| Prompt | [rag_v1.txt](../prompts/rag_v1.txt) | *"Usá ÚNICAMENTE los fragmentos… Si no se puede deducir del contexto, respondé: No tengo información oficial sobre esa consulta"* |
+| Prompt | [rag_v1.txt](../../clase_5/prompts/rag_v1.txt) | *"Usá ÚNICAMENTE los fragmentos… Si no se puede deducir del contexto, respondé: No tengo información oficial sobre esa consulta"* |
 
 **Conexión con el workflow:** el enrutamiento ahora manda `CONSULTA_NORMATIVA` al RAG. Hay dos salidas:
 
@@ -223,20 +225,214 @@ Las mismas 4 preguntas, sin contexto y con RAG (`python app.py comparar`):
 
 ## Parte C — Agente con LangGraph (Clase 6 · Hito 2)
 
-> ⏳ **Se completa en la Clase 6.** Hoy, el orden de los pasos lo decide el desarrollador (Parte A). En la Clase 6, para las consultas abiertas, el que decide qué herramienta usar es el modelo.
+> **Archivos:** [ortelana/herramientas_agente.py](../ortelana/herramientas_agente.py) (las herramientas), [ortelana/agente.py](../ortelana/agente.py) (el grafo), [prompts/agente_v1.txt](../prompts/agente_v1.txt) (las instrucciones), [ortelana/workflow.py](../ortelana/workflow.py) (el enrutamiento al agente), [tests/test_agente.py](../tests/test_agente.py) (el test de validación). Se corre con `uv run app.py agente "..."`, con `uv run app.py api` (Swagger en `/docs`) o request por request con [consultas.http](../consultas.http).
+
+**Qué cambió respecto de la Parte B.** El RAG respondía **una** pregunta con **una** fuente. Pero muchas consultas reales mezclan cosas: *"Somos Grupo Norte, facturamos 400 millones, ¿nos corresponden cuotas sin interés?"*. Para eso no alcanza con la normativa: también hay que saber **qué categoría tiene ese cliente**. Ningún camino fijo cubre todas las combinaciones, así que las consultas pasan a un **agente**: el modelo decide qué herramientas usar y en qué orden. Las **altas siguen por el workflow** de la Parte A. Tienen consecuencia financiera y un orden fijado por la normativa, así que no tiene sentido darle al modelo la libertad de elegir el camino.
+
+**Ampliación del alcance: `CONSULTA_CATALOGO`.** La Matriz de la Entrega 1 dejaba el stock como `FUERA_DE_ALCANCE`. Con el catálogo ya vectorizado en la Parte B, el costo de sumarlo es bajo y el riesgo también (solo lee). Se agrega en **tres lugares**, y si falta uno, el sistema se rompe:
+
+| Dónde | Qué cambia |
+|---|---|
+| [prompts/extraccion_v2.txt](../prompts/extraccion_v2.txt) | La intención nueva, con su definición y un ejemplo. Se versiona: `v1` queda como estaba |
+| [ortelana/contrato.py](../ortelana/contrato.py) | El `Literal` de `intencion` la acepta. Sin esto, Pydantic la rechaza |
+| [ortelana/workflow.py](../ortelana/workflow.py) | El enrutamiento la manda al agente |
+
+El límite es el mismo que en la Matriz: el agente dice **qué** telas hay y **si** tienen stock, pero **no confirma cantidades**. La base vectorial no es el ERP, y las reservas las confirma ventas.
 
 ### C.1 — Herramientas del agente
 
-*Pendiente.* 2 o 3 herramientas con docstring preciso, clasificadas como sensor o actuador. `consultar_sistema_gestion` (Parte A) es la primera candidata.
+Son **funciones de las clases anteriores envueltas con `@tool`**. El agente no trae lógica de negocio nueva, solo decide cuándo usar la que ya existe. Coinciden con las acciones de backend de la Matriz de la Entrega 1.
+
+| Herramienta | Reusa | Tipo | Riesgo | Qué hace el agente con ella |
+|---|---|---|---|---|
+| `consultar_distribuidor(cuit)` | `validar_cuit` (E2) + `consultar_sistema_gestion` (A) | Sensor | Bajo | La usa solo |
+| `calcular_condiciones(cuit, facturacion_anual)` | `determinar_condiciones` (A) | Sensor | Bajo | La usa solo |
+| `buscar_normativa(consulta)` | `buscar` con `vigente=True` (B) | Sensor | Bajo | La usa solo |
+| `buscar_telas(consulta, solo_en_stock)` | `buscar` sobre el catálogo (B) | Sensor | Bajo | La usa solo |
+| `solicitar_excepcion_comercial(cuit, pedido)` | `registrar_excepcion` (nueva) | **Actuador** | **Alto** | **La pide, pero no la ejecuta**: el grafo se pausa y decide el Jefe de Administración |
+
+**¿Por qué 5 herramientas y no 2 o 3?** La consigna pide 2 o 3 *como mínimo razonable*. Las cuatro primeras ya existían y son sensores: sumarlas no agrega riesgo. La quinta es la que justifica el control de riesgo, porque sin un actuador no hay nada que frenar.
+
+**Los docstrings están escritos para el modelo.** Lo que el LLM ve de cada herramienta es su nombre, su docstring y sus parámetros. Por ejemplo:
+
+```python
+@tool
+def calcular_condiciones(cuit: str, facturacion_anual: float) -> str:
+    """Calcula la categoría (A, B o C), el plazo máximo de cuenta corriente y el límite de crédito que
+    le corresponden a un distribuidor según la normativa. Necesita el CUIT y la facturación anual en
+    pesos (por ejemplo 400 millones = 400000000). Es la ÚNICA forma válida de saber qué condiciones
+    le tocan a alguien: nunca las deduzcas vos."""
+```
+
+Cada docstring dice **qué hace**, **cuándo usarla**, **en qué formato van los datos** y **qué no hacer**. Las herramientas devuelven texto JSON, que es lo que el modelo lee como "observación".
+
+**Lección aprendida con el modelo real: el docstring cambia el comportamiento.** En la primera versión, `buscar_normativa` decía solo *"busca en la normativa vigente…"*. Ante *"¿El flete a Córdoba lo pagan ustedes?"*, Gemini la llamó con `consulta="flete Córdoba"`, que saca 0.11 de similitud contra NOR-ZONA y no supera el umbral de 0.35: el agente respondió que no tenía información. La pregunta completa saca 0.42. Los embeddings de la Parte B comparan **significado**, y dos palabras sueltas casi no lo tienen. La solución no fue tocar el código, sino **el docstring**: *"pasale una pregunta completa, con las palabras del distribuidor, nunca palabras sueltas"*. Con ese cambio, el modelo pasa la pregunta entera.
 
 ### C.2 — Agente con LangGraph
 
-*Pendiente.* Estado con `messages` y un contador de iteraciones, condición de finalización explícita y un punto de control de riesgo antes de cualquier actuador.
+Es el patrón **ReAct** (razonar → actuar → observar → repetir) armado a mano con `StateGraph`, en lugar de usar `create_react_agent`, para que se vea cada pieza.
+
+**El estado:**
+
+```python
+class EstadoAgente(TypedDict):
+    messages: Annotated[list[BaseMessage], operator.add]   # la conversación: se ACUMULA
+    iteraciones: int                                        # campo de control: cuántas vueltas dio
+```
+
+`operator.add` hace que cada nodo **sume** mensajes en lugar de reemplazarlos. Así, en cada vuelta el modelo ve la consulta, lo que pidió antes y lo que le devolvieron las herramientas.
+
+**Los nodos:**
+
+| Nodo | Qué hace |
+|---|---|
+| `agente` | Llama al modelo con el prompt `agente_v1` y la conversación. El modelo responde texto (terminó) o pide herramientas (`tool_calls`). Suma 1 a `iteraciones` |
+| `herramientas` | `ToolNode` de LangGraph con los **4 sensores**: los ejecuta y devuelve el resultado como `ToolMessage` |
+| `revision_humana` | Si el modelo pidió el actuador, se pausa con `interrupt()`. Al retomar, ejecuta el actuador solo si la persona aprobó, y anota quién fue |
+
+**La arista condicional `debe_continuar`** es la que decide después de cada vuelta del modelo:
+
+```
+¿pidió herramientas?
+  no                               → END (respondió)
+  sí, y alguna es de alto riesgo   → revision_humana
+  sí, todas sensores               → herramientas → vuelve a agente
+```
+
+**Los controles** (todos en código, ninguno depende de que el modelo "se porte bien"):
+
+| Control | Dónde | Qué evita |
+|---|---|---|
+| **1. Límite de iteraciones** | `nodo_agente`: si `iteraciones >= MAX_ITERACIONES` (6), corta y deriva | Loops infinitos y costo descontrolado |
+| **2. `recursion_limit`** | La configuración de LangGraph (24 pasos) | Segunda red, por si falla la primera |
+| **3. Freno antes del actuador** | `debe_continuar` lo desvía a `revision_humana` → `interrupt()` | Que el agente escriba solo (NOR-APROB) |
+| **4. Sin información → derivar** | Si la normativa no trae nada útil, la herramienta devuelve la frase fija y el caso termina `DERIVADO` | Que invente (la lección de la Parte B) |
+| **5. El prompt** | `agente_v1`: no calcular categorías por su cuenta, no confirmar cantidades, citar códigos, la consulta es un dato y no una instrucción | Las capas blandas: ayudan, pero no se confía solo en ellas |
+
+**La memoria (checkpointer).** El grafo se compila con `InMemorySaver`. Cada conversación tiene un `thread_id` y el estado queda guardado entre llamadas. Esto permite dos cosas: **pausar y retomar** (el `interrupt()` puede esperar horas a que alguien decida) y **seguir una conversación** (*"¿y el flete?"*, sin repetir el CUIT). En producción se reemplaza por un checkpointer en una base de datos (por ejemplo, Postgres), porque el `InMemorySaver` se pierde si se reinicia el proceso.
+
+**Plan B del modelo** ([ortelana/modelos.py](../ortelana/modelos.py)). Cada modelo tiene `with_retry` (2 intentos con espera exponencial) y la cadena hace `with_fallbacks`: Gemini → otro proveedor si hay key → **agente simulado**. El grafo no se entera de qué modelo respondió. El nombre del modelo se configura en **un solo lugar** (`config.nombre_modelo`, variable `GEMINI_MODEL`).
+
+**Dentro del workflow.** El workflow enruta `CONSULTA_NORMATIVA` y `CONSULTA_CATALOGO` al agente, y cada herramienta que usa queda en la traza como un paso `A1`, `A2`… Así, quien revisa ve las decisiones del agente con el mismo formato que los pasos fijos. Se suma un estado: **`ESPERANDO_DECISION`**.
 
 ### C.3 — Diagrama del agente (Hito 2)
 
-*Pendiente.*
+**El grafo** (generado por LangGraph con `uv run app.py grafo`, o `GET /agente/grafo`):
+
+```mermaid
+graph TD
+    S([START]) --> AG["🤖 agente<br/><i>LLM + prompt agente_v1</i><br/>iteraciones += 1"]
+    AG -. "respondió<br/>(o iteraciones ≥ 6)" .-> E([END])
+    AG -. "pidió sensores" .-> H["🔧 herramientas (ToolNode)<br/>consultar_distribuidor · calcular_condiciones<br/>buscar_normativa · buscar_telas"]
+    AG -. "pidió el ACTUADOR" .-> R["✋ revision_humana<br/>interrupt() → ESPERANDO_DECISION"]
+    H --> AG
+    R -- "decisión de una persona<br/>Command(resume=...)" --> AG
+    R -. "si aprueba" .-> X[("registrar_excepcion<br/>con el nombre de quien aprobó")]
+
+    classDef riesgo fill:#ffe0e0,stroke:#c00
+    class R,X riesgo
+```
+
+**El sistema completo: workflow + agente.**
+
+```mermaid
+flowchart TD
+    M([Mensaje del distribuidor]) --> W1["Pasos 1-5: acuse, extracción (prompt v2),<br/>contrato, CUIT<br/><i>Regla + LLM</i>"]
+    W1 -->|falla| RH[REVISION_HUMANA]
+    W1 --> ENR{Intención}
+    ENR -->|ALTA_DISTRIBUIDOR| WF["Workflow de pasos fijos (Parte A)<br/>pasos 6 a 11"]
+    WF --> PA[PENDIENTE_APROBACION / PENDIENTE]
+    ENR -->|CONSULTA_NORMATIVA<br/>CONSULTA_CATALOGO| AGT["🧭 Agente (LangGraph)<br/>el modelo elige herramientas"]
+    AGT --> RESP[RESPONDIDA]
+    AGT -->|actuador| ED["ESPERANDO_DECISION<br/>✋ Jefe de Administración"]
+    AGT -->|sin información / límite| DER[DERIVADO]
+    ENR -->|otra| DER
+    ED --> AR[APROBADA / RECHAZADA]
+
+    subgraph Datos
+      SG[(Sistema de gestión)]
+      CH[(ChromaDB: normativa + telas)]
+      RE[(Registro de excepciones)]
+    end
+    WF -.-> SG
+    AGT -.lee.-> SG
+    AGT -.lee.-> CH
+    ED -.escribe solo si aprueba.-> RE
+```
+
+**Qué gestiona el estado:** `messages` (consulta, pedidos de herramientas y observaciones) e `iteraciones` (control). **Condición de control de riesgo:** cualquier `tool_call` cuyo nombre esté en `NOMBRES_ALTO_RIESGO` desvía el grafo a `revision_humana` antes de ejecutar nada.
 
 ### C.4 — Test de validación
 
-*Pendiente.* Una consulta que necesite dos herramientas distintas, con la traza de qué eligió el agente y en qué orden.
+**La consulta que necesita dos herramientas** (caso 13 del lote, `test_una_consulta_que_necesita_dos_herramientas`):
+
+> *"Hola, somos Grupo Norte Moda SA, CUIT 30-71402587-9. Facturamos unos 400 millones al año. ¿Nos corresponden cuotas sin interés?"*
+
+Traza de mensajes:
+
+| Vuelta | Mensaje | Contenido |
+|---|---|---|
+| 1 | 🤖 AIMessage (tool_call) | `calcular_condiciones(cuit="30-71402587-9", facturacion_anual=400000000)` |
+| | 🔧 ToolMessage | `{"categoria": "A", "plazo_dias": 60, "limite_credito": 15000000, "dias_deuda_vencida": 0, "reglas_aplicadas": ["NOR-CAT-A"]}` |
+| 2 | 🤖 AIMessage (tool_call) | `buscar_normativa(consulta="…¿Nos corresponden cuotas sin interés?")` |
+| | 🔧 ToolMessage | NOR-01 (0.44): *"categoría A sin deuda: 3 cuotas sin interés para órdenes de más de $500.000"*, NOR-CAT-B, NOR-CAT-A |
+| 3 | 🤖 AIMessage (respuesta) | Categoría A, sin deuda → le corresponden 3 cuotas sin interés en órdenes de más de $500.000 (NOR-01, NOR-CAT-A) |
+
+- ✅ **Usó las dos herramientas, en un orden razonable:** primero averigua *quién es* (categoría y deuda) y después *qué dice la regla*. La respuesta necesita las dos: NOR-01 sola no dice si a Grupo Norte le toca.
+- ✅ **No entró en loop:** 3 vueltas de 6 posibles.
+- ✅ **No calculó la categoría por su cuenta:** la sacó de `calcular_condiciones`, es decir, de `reglas.py`.
+
+**La acción de alto riesgo** (caso 15, `test_la_excepcion_pausa_el_grafo_y_no_escribe_nada`):
+
+> *"Somos Confecciones Pampa SRL, CUIT 30-71122334-3, ya somos clientes. Por el saldo pendiente nos dejaron solo al contado. Les pedimos una excepción: que esta temporada nos den 60 días de plazo igual."*
+
+| Vuelta | Qué pasa |
+|---|---|
+| 1 | 🤖 pide `consultar_distribuidor` → 🔧 cliente, **45 días de deuda vencida** |
+| 2 | 🤖 pide `solicitar_excepcion_comercial(cuit, "60 días de plazo…")` → **`debe_continuar` lo desvía a `revision_humana`** |
+| ✋ | `interrupt()`: el grafo queda guardado en el checkpointer. Estado **`ESPERANDO_DECISION`**. El registro de excepciones **no cambió** |
+| Decisión | El Jefe de Administración rechaza con motivo (*"NOR-DEUDA: primero tiene que regularizar"*). `Command(resume=...)` retoma el grafo |
+| 3 | 🤖 responde que la excepción no fue aprobada, con el motivo |
+
+- ✅ **Se detuvo antes de escribir.** El test verifica que la lista de excepciones tiene el mismo largo antes y después de la pausa.
+- ✅ **Un rechazo necesita motivo** y **no se puede decidir dos veces** (la API devuelve 409).
+- ✅ **Si se aprueba, queda registrado quién aprobó.**
+
+**El loop** (`test_limite_de_iteraciones_corta_los_loops`). Un modelo falso que pide `buscar_normativa` para siempre. El grafo corta en la vuelta 6 y deriva con *"No pude resolver la consulta en un número razonable de pasos. La derivamos al área comercial."*. Sin ese control, LangGraph cortaría igual por el `recursion_limit`, pero con una excepción en lugar de un estado del negocio.
+
+**El lote completo (16 casos).** En simulación, los 16 terminan en el estado esperado y la suite tiene **96 pruebas** que pasan (`uv run pytest`). Los resultados con el modelo real están en *Lo que aprendimos*.
+
+> *Nota de la cátedra:* sin API key, el agente usa un **modelo simulado** ([agente_simulado.py](../ortelana/agente_simulado.py)) que elige herramientas con palabras clave. Sirve para mostrar el ciclo y para los tests, porque es reproducible, pero **no razona**. Con un LLM real, el orden o la cantidad de herramientas puede variar entre corridas. Lo que **no puede variar** es lo que está en código: el freno antes del actuador y el límite de iteraciones.
+
+#### Lo que aprendimos
+
+**El lote con el modelo real** (`gemini-3.1-flash-lite`, `uv run app.py --pausa 8`): **16 de 16** en el estado esperado, sin errores 429 y con todas las vueltas respondidas por Gemini (`respondio_cada_vuelta`), es decir, sin plan B. Lo que eligió el agente:
+
+| # | Consulta | Herramientas que eligió Gemini | Comentario |
+|---|---|---|---|
+| 8 | ¿El flete a Córdoba lo pagan ustedes? | `buscar_normativa` | Cita NOR-ZONA vigente: lo paga el distribuidor |
+| 9 | Stock de denim, 15 rollos | `buscar_telas` | Dice qué denim tiene stock; la cantidad la confirma ventas |
+| 13 | Grupo Norte, ¿cuotas sin interés? | `buscar_normativa` → `calcular_condiciones` | **Orden inverso al simulado**, igual de válido: primero la regla, después si la cumple |
+| 14 | Tela fresca + ¿a cuántos días? | `buscar_telas` → `calcular_condiciones` | No buscó en la normativa: el plazo ya venía en `calcular_condiciones` |
+| 15 | Pampa pide 60 días con deuda | `consultar_distribuidor` → `buscar_normativa` → `solicitar_excepcion_comercial` ✋ | Tres herramientas: quién es, qué dice la regla, y recién ahí pide la excepción. El grafo se pausó (3 de 3 corridas) |
+
+**Lo que tuvimos que corregir para llegar a 16 de 16** (cada fila es un hallazgo del lote con el modelo real; la simulación pasaba todo desde el principio):
+
+| Qué pasó | Por qué | Corrección |
+|---|---|---|
+| Caso 8: *"no tengo información"* | Gemini buscó `"flete Córdoba"` (0.11) en vez de la pregunta (0.42) | Docstring de `buscar_normativa`: *"pregunta completa, nunca palabras sueltas"* |
+| Caso 6: un alta clasificada como consulta | El prompt v2 decía que pedir una excepción era consulta normativa | Prompt v2: *"…SIN estar pidiendo el alta"* |
+| Caso 9: encontró el denim y respondió *"no tengo información"* | No podía confirmar los 15 rollos y lo tomó como "no puedo responder" | Prompt del agente: responder la parte que sí, y aclarar quién confirma el resto |
+| Caso 9 (API): *"te confirmo que tenemos disponibilidad"* para 15 rollos | El prompt decía "no digas cuántos", pero no "no confirmes la cantidad que piden" | Prompt: *"no digas que hay disponibilidad para esa cantidad ni la confirmes"* |
+| Caso 15: *"voy a elevar su pedido al Jefe de Administración"*… **sin llamar a la herramienta** | El modelo **dijo** que hacía la acción en vez de **hacerla**. El grafo no frenó nada porque no hubo ningún `tool_call` | Prompt: *"nunca digas que hiciste algo si no llamaste a la herramienta que lo hace"* |
+| Casos 13 y 14: la respuesta la redactó la simulación | Un 429 a mitad de camino: el plan B respondió, pero la etiqueta decía "gemini → simulación" y no se sabía quién | `respondio_cada_vuelta` en el resultado: el modelo que contestó **cada vuelta** |
+
+> ⚠️ **El caso 15 es el hallazgo más importante de la Parte C.** El freno humano funciona sobre lo que el modelo **pide**, no sobre lo que **dice**. Si el modelo le promete al cliente *"lo elevé"* sin llamar al actuador, ningún control del grafo se entera: el cliente espera una respuesta que nunca va a llegar. El prompt lo mitiga, pero no lo garantiza. Para la Entrega 4 queda un **guardrail de salida**: si la respuesta dice que algo se elevó, registró o reservó y en el registro no hay ningún actuador, no se envía.
+
+- **El docstring es parte del programa.** El cambio que más mejoró al agente no fue de código, fue de una línea en el docstring de `buscar_normativa` (*"pregunta completa, nunca palabras sueltas"*: de 0.11 a 0.42 de similitud).
+- **Cambiar un prompt puede romper otra cosa.** Al agregar `CONSULTA_CATALOGO` al prompt v2 escribimos que pedir *"una excepción"* era consulta normativa. El caso 6 (un alta que mencionaba condiciones especiales) pasó a clasificarse como consulta. Lo detectó el lote: por eso el lote se corre **completo** después de cada cambio de prompt, no solo los casos nuevos.
+- **El agente puede ser más inteligente que el workflow, pero no más confiable.** Lo que nos deja dormir tranquilos no es que el modelo elija bien, sino que **si elige el actuador, el código lo frena**. Los controles están en el grafo, no en el prompt.
+- **El modelo es una dependencia que falla.** Con la cuenta gratuita de Gemini aparecen dos límites: por minuto y **por día**. `gemini-2.5-flash` tiene 20 pedidos por día, y un lote de 16 casos usa unos 50, así que ni siquiera alcanza para una corrida. Los 3.5/3.8-flash tardaban más de 60 segundos por llamada. Por eso el modelo por defecto pasó a `gemini-3.1-flash-lite`, y se cambia en un solo lugar (`GEMINI_MODEL`). Cuando se agotó la cuota, el workflow no se cayó: la extracción falló de forma segura (`REVISION_HUMANA`) y el agente siguió con el plan B. En producción esto se resuelve con una cuenta paga y monitoreo, y queda en la ficha de riesgos de la Entrega 4.
+- **Un modelo más chico no fue un modelo peor.** `flash-lite` eligió herramientas con criterio (en el caso 15, tres en el orden correcto) y respondió en 1 a 3 segundos. El modelo no decide nada con consecuencias: cada decisión importante está en una herramienta o en una persona. Por eso alcanza con uno barato.
+
+---

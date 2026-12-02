@@ -63,5 +63,24 @@ def detectar_proveedor() -> Optional[tuple[str, str]]:
     return None
 
 
+def proveedores_disponibles() -> list[tuple[str, str]]:
+    """Todos los proveedores con key válida, en orden de preferencia (para los fallbacks)."""
+    return [(nombre, key) for nombre, variable in PROVEEDORES if (key := key_valida(variable))]
+
+
+# ── Qué modelo usar de cada proveedor: UN SOLO LUGAR (Clase 6) ──────────────
+# Los modelos se retiran o cambian de nombre. Antes el nombre estaba repetido en tres archivos;
+# ahora se cambia acá o en el .env (GEMINI_MODEL=..., GROQ_MODEL=..., OPENAI_MODEL=...).
+MODELOS_POR_DEFECTO = {
+    "gemini": "gemini-3.1-flash-lite",
+    "openai": "gpt-4o-mini",
+    "groq": "llama-3.3-70b-versatile",
+}
+
+
+def nombre_modelo(proveedor: str) -> str:
+    return os.getenv(f"{proveedor.upper()}_MODEL") or MODELOS_POR_DEFECTO[proveedor]
+
+
 cargar_env()
 SSL_CONTEXT = crear_contexto_ssl()

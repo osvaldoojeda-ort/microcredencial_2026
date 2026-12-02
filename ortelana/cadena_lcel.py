@@ -14,14 +14,12 @@ Con API real además:  pip install langchain-google-genai   (o langchain-openai)
 Sin eso, usa un modelo FALSO de LangChain que devuelve las respuestas de ejemplo del lote.
 """
 
-import os
-
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda
 
-from .config import detectar_proveedor
+from .config import detectar_proveedor, nombre_modelo
 from .extractor import aplicar_reglas, cargar_prompt, validar_respuesta
 
 # 1) PLANTILLA: la estructura del mensaje, con espacios para las variables.
@@ -42,11 +40,11 @@ def crear_modelo(respuestas_simuladas: list[str]):
         try:
             if nombre == "gemini":
                 from langchain_google_genai import ChatGoogleGenerativeAI
-                return ChatGoogleGenerativeAI(model=os.getenv("GEMINI_MODEL", "gemini-3.8-flash"),
+                return ChatGoogleGenerativeAI(model=nombre_modelo("gemini"),
                                               temperature=0, google_api_key=key), f"LangChain + {nombre}"
             if nombre == "openai":
                 from langchain_openai import ChatOpenAI
-                return ChatOpenAI(model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+                return ChatOpenAI(model=nombre_modelo("openai"),
                                   temperature=0, api_key=key), f"LangChain + {nombre}"
         except ImportError:
             pass

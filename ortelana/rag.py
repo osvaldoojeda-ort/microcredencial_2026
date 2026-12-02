@@ -15,7 +15,6 @@ Sin API key, el "modelo" es una SIMULACIÓN: devuelve el fragmento recuperado ta
 La recuperación (embeddings, búsqueda, filtro y umbral) corre de verdad igual.
 """
 
-import os
 from typing import Optional
 
 from langchain_core.output_parsers import StrOutputParser
@@ -25,6 +24,7 @@ from langchain_core.runnables import RunnableBranch, RunnableLambda, RunnablePar
 
 from .base_conocimiento import abrir, buscar
 from .config import RAIZ_PROYECTO, detectar_proveedor
+from .modelos import con_plan_b, describir, modelos_reales
 
 SIN_INFORMACION = "No tengo información oficial sobre esa consulta."
 SOLO_VIGENTES = {"vigente": True}   # filtrado híbrido: nunca responder con una regla derogada
@@ -61,29 +61,20 @@ def _modelo_simulado(prompt: ChatPromptValue) -> str:
 
 
 def crear_modelo(temperatura: float = 0):
-    """Devuelve (modelo, origen). Cualquier chat model de LangChain encaja en la cadena."""
-    proveedor = detectar_proveedor()
-    if proveedor is None:
-        return RunnableLambda(_modelo_simulado), "SIMULACIÓN (sin API key)"
+    """
+    Devuelve (modelo, origen). Cualquier chat model de LangChain encaja en la cadena.
 
-    nombre, key = proveedor
-    try:
-        if nombre == "gemini":
-            from langchain_google_genai import ChatGoogleGenerativeAI
-            modelo = ChatGoogleGenerativeAI(model=os.getenv("GEMINI_MODEL", "gemini-3.8-flash"),
-                                            temperature=temperatura, google_api_key=key)
-        else:
-            from langchain_openai import ChatOpenAI  # OpenAI y Groq usan el mismo formato
-            if nombre == "openai":
-                modelo = ChatOpenAI(model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-                                    temperature=temperatura, api_key=key)
-            else:
-                modelo = ChatOpenAI(model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
-                                    temperature=temperatura, api_key=key,
-                                    base_url="https://api.groq.com/openai/v1")
-    except ImportError as e:
-        return RunnableLambda(_modelo_simulado), f"SIMULACIÓN (falta instalar {e.name})"
-    return modelo, f"LLM ({nombre})"
+    Clase 6: si hay key, el modelo viene con PLAN B (modelos.py): cada proveedor con key se
+    reintenta y, si falla, pasa al siguiente; el último respaldo es la simulación.
+    """
+    if detectar_proveedor() is None:
+        return RunnableLambda(_modelo_simulado), "SIMULACIÓN (sin API key)"
+    reales = modelos_reales(temperatura)
+    if not reales:
+        return RunnableLambda(_modelo_simulado), "SIMULACIÓN (falta instalar la librería del proveedor)"
+    etiquetas = [etiqueta for etiqueta, _ in reales]
+    modelo = con_plan_b([m for _, m in reales], plan_final=RunnableLambda(_modelo_simulado))
+    return modelo, describir(etiquetas, "simulación")
 
 
 # 3) La cadena completa ──────────────────────────────────────────────────────

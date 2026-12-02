@@ -11,12 +11,11 @@ Soporta Gemini y el formato compatible con OpenAI (OpenAI y Groq).
 """
 
 import json
-import os
 import time
 import urllib.error
 import urllib.request
 
-from .config import SSL_CONTEXT
+from .config import SSL_CONTEXT, nombre_modelo
 
 REINTENTOS = 3
 CODIGOS_REINTENTABLES = (429, 503)  # 429: límite de uso · 503: servidor saturado
@@ -27,15 +26,14 @@ def _post_json(url: str, payload: dict, headers: dict) -> dict:
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        # User-Agent propio: Groq (detrás de Cloudflare) rechaza con 403 el "Python-urllib" por defecto.
-        headers={"Content-Type": "application/json", "User-Agent": "ortelana-clase5/1.0", **headers},
+        headers={"Content-Type": "application/json", **headers},
     )
     with urllib.request.urlopen(req, context=SSL_CONTEXT, timeout=60) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
 def _llamar_gemini(system: str, usuario: str, api_key: str, json_mode: bool, temperatura: float) -> str:
-    modelo = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+    modelo = nombre_modelo("gemini")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
     config = {"temperature": temperatura}
     if json_mode:
@@ -75,14 +73,14 @@ def llamar_modelo(system: str, usuario: str, proveedor: str, api_key: str,
         return _llamar_chat_completions(
             system, usuario, api_key,
             "https://api.openai.com/v1/chat/completions",
-            os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+            nombre_modelo("openai"),
             json_mode, temperatura,
         )
     if proveedor == "groq":
         return _llamar_chat_completions(
             system, usuario, api_key,
             "https://api.groq.com/openai/v1/chat/completions",
-            os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
+            nombre_modelo("groq"),
             json_mode, temperatura,
         )
     raise ValueError(f"Proveedor desconocido: {proveedor}")

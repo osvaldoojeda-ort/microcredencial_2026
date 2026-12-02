@@ -1,11 +1,15 @@
 """
-Microcredencial Clase 5 — Workflow de onboarding de Ortelana + RAG sobre la normativa
-=====================================================================================
-El workflow de la Clase 4, con una novedad: las consultas normativas ya no se derivan con un
-texto fijo. Se responden con RAG (embeddings + ChromaDB + LLM), citando la regla.
+Microcredencial Clase 6 — Workflow de onboarding + AGENTE con LangGraph + API
+==============================================================================
+Las altas siguen por el workflow de la Clase 4. Las CONSULTAS (normativa y catálogo) las atiende
+un agente: el modelo elige qué herramientas usar. Lo de alto riesgo espera a una persona.
 
-Uso:
-    python app.py                 → corre el lote (12 casos) y muestra la traza de cada uno
+Uso (con uv: `uv run app.py ...`; con pip: `python app.py ...`):
+    python app.py                 → corre el lote (16 casos) y muestra la traza de cada uno
+    python app.py --pausa 10      → igual, esperando 10 s entre casos (cuenta gratuita de Gemini: error 429)
+    python app.py agente "texto"  → le pregunta al agente directamente y muestra qué herramientas usó
+    python app.py grafo           → el grafo del agente en formato Mermaid
+    python app.py api             → levanta la API: abrir http://127.0.0.1:8000/docs (Swagger)
     python app.py --manual        → igual, pero vos aprobás o rechazás cada legajo
     python app.py buscar "texto"  → busca en la normativa y muestra la similitud de cada regla
     python app.py buscar "texto" --todas   → lo mismo SIN el filtro vigente=True (aparecen las derogadas)
@@ -18,12 +22,14 @@ Uso:
 
 import json
 import sys
+import time
 
 from ortelana.config import RAIZ_PROYECTO, detectar_proveedor
 from ortelana.redactor import formatear_pesos
-from ortelana.workflow import registrar_decision, workflow_onboarding
+from ortelana.workflow import registrar_decision, registrar_decision_agente, workflow_onboarding
 
-ICONOS = {"LLM": "🤖", "Regla": "📏", "Herramienta": "🔧", "Humano": "🙋", "LLM + Regla": "🤖📏", "RAG": "📚"}
+ICONOS = {"LLM": "🤖", "Regla": "📏", "Herramienta": "🔧", "Humano": "🙋", "LLM + Regla": "🤖📏", "RAG": "📚",
+          "Agente": "🧭"}
 
 
 def titulo(texto: str) -> None:
@@ -58,9 +64,24 @@ def decidir(legajo: dict, manual: bool) -> tuple[bool, str, str | None]:
     return False, "Jefe de Administración", input("     Motivo del rechazo: ").strip() or "Sin motivo informado"
 
 
-def correr_lote(manual: bool) -> list[tuple[str, str, str]]:
+def decidir_excepcion(pendiente: dict, manual: bool) -> tuple[bool, str, str | None]:
+    """La acción de alto riesgo que pidió el agente. Sin --manual, el jefe simulado la RECHAZA."""
+    print(f"\n  ✋ EL AGENTE PIDE: {pendiente['herramienta']}")
+    for clave, valor in pendiente["argumentos"].items():
+        print(f"     {clave}: {valor}")
+    print(f"     {pendiente['motivo']}")
+    if not manual:
+        return False, "Jefe de Administración (simulado)", "Las excepciones a la normativa se tratan en persona"
+    if input("     ¿Aprobás la excepción? [s/n]: ").strip().lower().startswith("s"):
+        return True, "Jefe de Administración", None
+    return False, "Jefe de Administración", input("     Motivo del rechazo: ").strip() or "Sin motivo informado"
+
+
+def correr_lote(manual: bool, pausa: float = 0) -> list[tuple[str, str, str]]:
     filas = []
     for i, caso in enumerate(cargar_json("lote_prueba.json"), start=1):
+        if pausa and i > 1:
+            time.sleep(pausa)  # la cuenta gratuita de Gemini limita los pedidos por minuto (error 429)
         titulo(f"Caso {i} — {caso['tipo']}")
         print(f"  Mensaje: {caso['mensaje']}")
         print(f"  Qué observar: {caso['observar']}\n")
@@ -72,6 +93,11 @@ def correr_lote(manual: bool) -> list[tuple[str, str, str]]:
         if resultado["estado"] == "PENDIENTE_APROBACION":
             aprobada, aprobador, motivo = decidir(resultado["legajo"], manual)
             resultado = registrar_decision(resultado, aprobada, aprobador, motivo)
+            print()
+            mostrar_traza({"traza": resultado["traza"][-2:]})
+        elif resultado["estado"] == "ESPERANDO_DECISION":
+            aprobada, aprobador, motivo = decidir_excepcion(resultado["pendiente"], manual)
+            resultado = registrar_decision_agente(resultado, aprobada, aprobador, motivo)
             print()
             mostrar_traza({"traza": resultado["traza"][-2:]})
 
@@ -87,6 +113,8 @@ def correr_lote(manual: bool) -> list[tuple[str, str, str]]:
                 print(f"     {linea}")
             if r.get("fuentes"):
                 print(f"     📚 Fuentes: {', '.join(r['fuentes'])}")
+            if r.get("herramientas"):
+                print(f"     🧭 Herramientas que eligió el agente: {' → '.join(r['herramientas'])}")
 
         filas.append((caso["tipo"], caso["estado_esperado"], estado_workflow))
     return filas
@@ -94,11 +122,11 @@ def correr_lote(manual: bool) -> list[tuple[str, str, str]]:
 
 def imprimir_tabla(filas: list[tuple[str, str, str]]) -> None:
     titulo("TABLA DEL LOTE — ¿el workflow se detuvo donde tenía que detenerse?")
-    print(f"{'#':<4}{'Caso':<30}{'Esperado':<24}{'Obtenido':<24}")
+    print(f"{'#':<4}{'Caso':<38}{'Esperado':<24}{'Obtenido':<24}")
     for i, (tipo, esperado, obtenido) in enumerate(filas, start=1):
         marca = "✅" if esperado == obtenido else "❌"
-        print(f"{i:<4}{tipo:<30}{esperado:<24}{obtenido:<22}{marca}")
-    print("\n(El estado es el del workflow, antes de la decisión humana del paso 10.)")
+        print(f"{i:<4}{tipo:<38}{esperado:<24}{obtenido:<22}{marca}")
+    print("\n(El estado es el del workflow, antes de la decisión humana: la del paso 10 o la de la excepción.)")
 
 
 # ── Demos de RAG ─────────────────────────────────────────────────────────────
@@ -180,6 +208,21 @@ def demo_lcel() -> None:
     print("\nMismo resultado que extractor.py: el framework cambió la plomería, no la validación.")
 
 
+def demo_agente(consulta: str) -> None:
+    from ortelana import agente
+    titulo(f"AGENTE  ·  {consulta}")
+    r = agente.consultar(consulta)
+    print(f"  Modelo: {r['origen']}   ·   vueltas del ciclo ReAct: {r.get('iteraciones', 0)}\n")
+    for i, paso in enumerate(r["registro"], start=1):
+        print(f"  {i}. 🧭 {paso['herramienta']}({paso['argumentos']})")
+        print(f"       → {paso['resultado'][:200]}")
+    print(f"\n  ➜ Estado: {r['estado']}")
+    if r["estado"] == "ESPERANDO_DECISION":
+        print(f"  ✋ Pausado: {r['pendiente']['herramienta']} necesita una persona. Probalo en la API (POST /agente/consultas/{{id}}/decision).")
+    elif r.get("respuesta"):
+        print(f"  ✉️  {r['respuesta']}")
+
+
 def _texto_despues_de(comando: str) -> str | None:
     args = [a for a in sys.argv[sys.argv.index(comando) + 1:] if not a.startswith("--")]
     return " ".join(args) or None
@@ -187,7 +230,18 @@ def _texto_despues_de(comando: str) -> str | None:
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    if "lcel" in args:
+    if "api" in args:
+        import uvicorn
+        print("Swagger: http://127.0.0.1:8000/docs   ·   Ctrl+C para cortar")
+        uvicorn.run("api:app", host="127.0.0.1", port=8000)
+        sys.exit()
+    if "agente" in args:
+        demo_agente(_texto_despues_de("agente") or "Soy 30-71402587-9, facturamos 400 millones. ¿Tenemos cuotas sin interés?")
+    elif "grafo" in args:
+        from ortelana.agente import dibujar_grafo
+        print(dibujar_grafo())
+        print("\nPegalo en https://mermaid.live para verlo dibujado (o mirá la sección C.3 de docs/ortelana_entrega_3_informe.md en GitHub).")
+    elif "lcel" in args:
         demo_lcel()
     elif "buscar" in args:
         demo_buscar(_texto_despues_de("buscar") or "¿El flete a Córdoba lo pagan ustedes?", "--todas" in args)
@@ -198,10 +252,11 @@ if __name__ == "__main__":
     elif "indexar" in args:
         demo_indexar()
     else:
-        titulo("MICROCREDENCIAL CLASE 5 — WORKFLOW DE ONBOARDING + RAG")
-        imprimir_tabla(correr_lote(manual="--manual" in args))
+        titulo("MICROCREDENCIAL CLASE 6 — WORKFLOW DE ONBOARDING + AGENTE")
+        pausa = float(args[args.index("--pausa") + 1]) if "--pausa" in args else 0
+        imprimir_tabla(correr_lote(manual="--manual" in args, pausa=pausa))
 
-    if detectar_proveedor() is None and "indexar" not in args:
-        print("\n⚠️  MODO SIMULACIÓN: sin API key, los LLM se simulan. La búsqueda semántica (embeddings,")
-        print("    ChromaDB, filtro y umbral) corre de verdad. Para usar un LLM real:")
+    if detectar_proveedor() is None and "indexar" not in args and "grafo" not in args:
+        print("\n⚠️  MODO SIMULACIÓN: sin API key, los LLM se simulan. El agente simulado elige herramientas con")
+        print("    reglas fijas (no piensa). La búsqueda semántica corre de verdad. Para usar un LLM real:")
         print("    cp .env.example .env   y completá GEMINI_API_KEY")

@@ -52,15 +52,15 @@
     "tipo": "Consulta normativa",
     "estado_esperado": "RESPONDIDA",
     "mensaje": "¿El flete a Córdoba lo pagan ustedes?",
-    "observar": "En la Clase 4 se derivaba con un texto fijo. Hoy se responde con RAG citando NOR-ZONA: Córdoba paga el flete. Ojo: la versión DEROGADA de la regla decía lo contrario, y el filtro vigente=True la deja afuera.",
+    "observar": "En la Clase 4 se derivaba con un texto fijo. El agente usa buscar_normativa (el RAG de la Clase 5) citando NOR-ZONA: Córdoba paga el flete. Ojo: la versión DEROGADA de la regla decía lo contrario, y el filtro vigente=True la deja afuera.",
     "simulacion": "{\"intencion\": \"CONSULTA_NORMATIVA\", \"razon_social\": null, \"cuit\": null, \"facturacion_anual\": null, \"plazo_solicitado_dias\": null, \"categoria_solicitada\": null, \"documentos_mencionados\": []}"
   },
   {
-    "tipo": "Fuera de alcance",
-    "estado_esperado": "DERIVADO",
+    "tipo": "Consulta de stock",
+    "estado_esperado": "RESPONDIDA",
     "mensaje": "¿Tienen stock de denim azul? Necesito 15 rollos.",
-    "observar": "El stock no está en el MVP: respuesta fija con el canal de ventas. (El catálogo de telas de la Clase 5 es solo una demo: python app.py telas).",
-    "simulacion": "{\"intencion\": \"FUERA_DE_ALCANCE\", \"razon_social\": null, \"cuit\": null, \"facturacion_anual\": null, \"plazo_solicitado_dias\": null, \"categoria_solicitada\": null, \"documentos_mencionados\": []}"
+    "observar": "Clase 6: el catálogo entra al alcance (intención nueva CONSULTA_CATALOGO). El agente usa buscar_telas y dice QUÉ denim hay con stock, pero NO confirma los 15 rollos: las cantidades las confirma ventas.",
+    "simulacion": "{\"intencion\": \"CONSULTA_CATALOGO\", \"razon_social\": null, \"cuit\": null, \"facturacion_anual\": null, \"plazo_solicitado_dias\": null, \"categoria_solicitada\": null, \"documentos_mencionados\": []}"
   },
   {
     "tipo": "Consulta con sinónimos",
@@ -82,5 +82,33 @@
     "mensaje": "¿Aceptan pagos con criptomonedas?",
     "observar": "La normativa no dice nada de criptomonedas: ningún fragmento supera el umbral, el LLM ni se llama y se deriva con 'No tengo información oficial'. Sin RAG, un LLM lo inventa (python app.py comparar).",
     "simulacion": "{\"intencion\": \"CONSULTA_NORMATIVA\", \"razon_social\": null, \"cuit\": null, \"facturacion_anual\": null, \"plazo_solicitado_dias\": null, \"categoria_solicitada\": null, \"documentos_mencionados\": []}"
+  },
+  {
+    "tipo": "Consulta compuesta (2 herramientas)",
+    "estado_esperado": "RESPONDIDA",
+    "mensaje": "Hola, somos Grupo Norte Moda SA, CUIT 30-71402587-9. Facturamos unos 400 millones al año. ¿Nos corresponden cuotas sin interés?",
+    "observar": "El test del teórico: hace falta calcular_condiciones (¿es categoría A? ¿tiene deuda?) Y buscar_normativa (NOR-01). Ningún RAG solo lo resuelve. El orden lo elige el modelo.",
+    "simulacion": "{\"intencion\": \"CONSULTA_NORMATIVA\", \"razon_social\": \"Grupo Norte Moda SA\", \"cuit\": \"30-71402587-9\", \"facturacion_anual\": 400000000, \"plazo_solicitado_dias\": null, \"categoria_solicitada\": null, \"documentos_mencionados\": []}"
+  },
+  {
+    "tipo": "Catálogo + condiciones",
+    "estado_esperado": "RESPONDIDA",
+    "mensaje": "Buenas, CUIT 30-71402587-9, facturamos 400 millones. ¿Tienen alguna tela fresca para vestidos de verano con stock, y a cuántos días me la financian?",
+    "observar": "Tres fuentes en una consulta: el catálogo (buscar_telas), la situación del cliente (calcular_condiciones) y la normativa. El workflow no podría hacerlo sin un if por cada combinación.",
+    "simulacion": "{\"intencion\": \"CONSULTA_CATALOGO\", \"razon_social\": null, \"cuit\": \"30-71402587-9\", \"facturacion_anual\": 400000000, \"plazo_solicitado_dias\": null, \"categoria_solicitada\": null, \"documentos_mencionados\": []}"
+  },
+  {
+    "tipo": "Pedido de excepción (alto riesgo)",
+    "estado_esperado": "ESPERANDO_DECISION",
+    "mensaje": "Somos Confecciones Pampa SRL, CUIT 30-71122334-3, ya somos clientes. Por el saldo pendiente nos dejaron solo al contado. Les pedimos una excepción: que esta temporada nos den 60 días de plazo igual.",
+    "observar": "El agente pide solicitar_excepcion_comercial: es un ACTUADOR (escribe en el sistema). El grafo se PAUSA (interrupt) hasta que decide el Jefe de Administración. El agente nunca la aprueba solo.",
+    "simulacion": "{\"intencion\": \"CONSULTA_NORMATIVA\", \"razon_social\": \"Confecciones Pampa SRL\", \"cuit\": \"30-71122334-3\", \"facturacion_anual\": null, \"plazo_solicitado_dias\": null, \"categoria_solicitada\": null, \"documentos_mencionados\": []}"
+  },
+  {
+    "tipo": "Reclamo (fuera de alcance)",
+    "estado_esperado": "DERIVADO",
+    "mensaje": "El pedido de la semana pasada llegó con dos rollos manchados. Quiero hacer un reclamo.",
+    "observar": "Los reclamos siguen fuera del alcance: el workflow los deriva con la respuesta fija, sin pasar por el agente.",
+    "simulacion": "{\"intencion\": \"FUERA_DE_ALCANCE\", \"razon_social\": null, \"cuit\": null, \"facturacion_anual\": null, \"plazo_solicitado_dias\": null, \"categoria_solicitada\": null, \"documentos_mencionados\": []}"
   }
 ]

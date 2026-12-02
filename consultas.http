@@ -1,0 +1,170 @@
+### ============================================================================
+### Ortelana · Clase 6 — la clase guionada, request por request
+###
+### Cómo usarlo:
+###   1. Levantar la API:   uv run app.py api      (o: uv run uvicorn api:app --reload)
+###   2. En VS Code, instalar la extensión "REST Client" (Huachao Mao).
+###      En PyCharm / IntelliJ funciona sin instalar nada.
+###   3. Arriba de cada request aparece "Send Request": un clic y la respuesta se abre al costado.
+###
+### Lo mismo se puede hacer con clics en Swagger: http://127.0.0.1:8000/docs
+### Las variables tipo {{consulta13.response.body.thread_id}} toman un dato de una respuesta anterior
+### (sintaxis de REST Client; en JetBrains, copiá el valor a mano).
+### ============================================================================
+
+@base = http://127.0.0.1:8000
+
+
+### 0 · ¿Anda? ¿Con qué modelo? (LLM real o simulación)
+GET {{base}}/salud
+
+
+### ─────────────────────────────────────────────────────────────────────────────
+### PARTE 1 · Lo de la Clase 5, ahora como API: la búsqueda semántica (sin LLM)
+### ─────────────────────────────────────────────────────────────────────────────
+
+### 1 · ¿Qué recupera la normativa? (k=3, umbral 0.35, solo vigentes)
+GET {{base}}/normativa/buscar?q=¿El flete a Córdoba lo pagan ustedes?
+
+
+### 2 · Lo mismo SIN el filtro: aparece primero la regla DEROGADA
+GET {{base}}/normativa/buscar?q=¿El flete a Córdoba lo pagan ustedes?&incluir_derogadas=true
+
+
+### 3 · Telas por significado: ninguna dice "fresco" y encuentra el lino
+GET {{base}}/telas/buscar?q=busco algo fresco para un vestido de verano
+
+
+### ─────────────────────────────────────────────────────────────────────────────
+### PARTE 2 · El agente: el MODELO elige las herramientas
+### ─────────────────────────────────────────────────────────────────────────────
+
+### 4 · El test del teórico: una consulta que necesita DOS herramientas.
+###     Mirar "registro": calcular_condiciones + buscar_normativa. El orden lo eligió el modelo.
+# @name consulta13
+POST {{base}}/agente/consultas
+Content-Type: application/json
+
+{
+  "consulta": "Hola, somos Grupo Norte Moda SA, CUIT 30-71402587-9. Facturamos unos 400 millones al año. ¿Nos corresponden cuotas sin interés?"
+}
+
+
+### 5 · MEMORIA: seguimos la MISMA conversación (mismo thread_id). No repetimos el CUIT.
+###     Con un LLM real, el agente lo toma de lo que se habló antes. (El simulado no tiene memoria de verdad.)
+POST {{base}}/agente/consultas
+Content-Type: application/json
+
+{
+  "consulta": "¿Y el flete hasta Córdoba quién lo paga?",
+  "thread_id": "{{consulta13.response.body.thread_id}}"
+}
+
+
+### 6 · Tres fuentes en una consulta: catálogo + situación del cliente + normativa
+POST {{base}}/agente/consultas
+Content-Type: application/json
+
+{
+  "consulta": "Buenas, CUIT 30-71402587-9, facturamos 400 millones. ¿Tienen alguna tela fresca para vestidos de verano con stock, y a cuántos días me la financian?"
+}
+
+
+### 7 · Lo que la normativa no dice: el agente no inventa → DERIVADO
+POST {{base}}/agente/consultas
+Content-Type: application/json
+
+{
+  "consulta": "¿Aceptan pagos con criptomonedas?"
+}
+
+
+### ─────────────────────────────────────────────────────────────────────────────
+### PARTE 3 · Humano en el circuito: lo de alto riesgo NO lo hace el agente
+### ─────────────────────────────────────────────────────────────────────────────
+
+### 8 · Pide una excepción → el agente pide un ACTUADOR → el grafo se PAUSA.
+###     Mirar: "estado": "ESPERANDO_DECISION" y "pendiente".
+# @name excepcion
+POST {{base}}/agente/consultas
+Content-Type: application/json
+
+{
+  "consulta": "Somos Confecciones Pampa SRL, CUIT 30-71122334-3, ya somos clientes. Por el saldo pendiente nos dejaron solo al contado. Les pedimos una excepción: que esta temporada nos den 60 días de plazo igual."
+}
+
+
+### 9 · ¿En qué quedó? Sigue pausado (el checkpointer lo guardó)
+GET {{base}}/agente/consultas/{{excepcion.response.body.thread_id}}
+
+
+### 10 · El Jefe de Administración RECHAZA (con motivo). El agente retoma y responde.
+POST {{base}}/agente/consultas/{{excepcion.response.body.thread_id}}/decision
+Content-Type: application/json
+
+{
+  "aprobada": false,
+  "aprobador": "Jefe de Administración",
+  "motivo": "Tiene 45 días de deuda vencida (NOR-DEUDA): primero tiene que regularizar"
+}
+
+
+### 11 · Decidir dos veces no se puede (409): ya no hay nada pendiente
+POST {{base}}/agente/consultas/{{excepcion.response.body.thread_id}}/decision
+Content-Type: application/json
+
+{
+  "aprobada": true,
+  "aprobador": "Jefe de Administración"
+}
+
+
+### 12 · Lo que escribió el actuador (vacío si nadie aprobó nada)
+GET {{base}}/agente/excepciones
+
+
+### 13 · El grafo del agente (pegar en https://mermaid.live)
+GET {{base}}/agente/grafo
+
+
+### ─────────────────────────────────────────────────────────────────────────────
+### PARTE 4 · Todo junto: el mensaje entra por el workflow, que decide alta o agente
+### ─────────────────────────────────────────────────────────────────────────────
+
+### 14 · Un ALTA: va por el workflow de pasos fijos (Clase 4) → PENDIENTE_APROBACION
+###     (sin API key, sumá el campo "simulacion" con el JSON del caso 1 de datos/lote_prueba.json)
+# @name alta
+POST {{base}}/mensajes
+Content-Type: application/json
+
+{
+  "mensaje": "Buenas tardes. Somos Telas del Litoral SRL, CUIT 30-70845123-8. Facturamos alrededor de 150 millones de pesos al año y queremos cuenta corriente a 30 días. Les adjunto la constancia de ARCA, la habilitación municipal y la constancia de Ingresos Brutos."
+}
+
+
+### 15 · La persona aprueba el legajo → APROBADA y se redacta la respuesta
+POST {{base}}/mensajes/{{alta.response.body.id}}/decision
+Content-Type: application/json
+
+{
+  "aprobada": true,
+  "aprobador": "Jefe de Administración"
+}
+
+
+### 16 · Una CONSULTA por el mismo canal: el workflow la manda al agente (traza con pasos A1, A2…)
+POST {{base}}/mensajes
+Content-Type: application/json
+
+{
+  "mensaje": "¿Tienen stock de denim azul? Necesito 15 rollos."
+}
+
+
+### 17 · Un reclamo: fuera de alcance → DERIVADO con respuesta fija (no pasa por el agente)
+POST {{base}}/mensajes
+Content-Type: application/json
+
+{
+  "mensaje": "El pedido de la semana pasada llegó con dos rollos manchados. Quiero hacer un reclamo."
+}

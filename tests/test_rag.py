@@ -104,13 +104,13 @@ def test_si_nada_supera_el_umbral_no_inventa(normativa):
     assert cadena.invoke("¿Aceptan pagos con criptomonedas?")["respuesta"] == SIN_INFORMACION
 
 
-# ── El RAG dentro del workflow ───────────────────────────────────────────────
+# ── El RAG dentro del workflow (Clase 6: a través del agente y su herramienta buscar_normativa) ──
 
-def test_consulta_normativa_se_responde_con_fuentes():
+def test_consulta_normativa_se_responde_citando_la_regla():
     r = workflow_onboarding("¿El flete a Córdoba lo pagan ustedes?", CONSULTA_NORMATIVA)
     assert r["estado"] == "RESPONDIDA"
-    assert r["respuesta"]["fuentes"][0] == "NOR-ZONA"
-    assert any(p["tipo"] == "RAG" for p in r["traza"])
+    assert "NOR-ZONA" in r["respuesta"]["texto"]
+    assert "buscar_normativa" in r["respuesta"]["herramientas"]
 
 
 def test_consulta_sin_respuesta_se_deriva_sin_inventar():

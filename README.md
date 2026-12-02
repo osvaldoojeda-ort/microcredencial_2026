@@ -1,122 +1,127 @@
-# Clase 5 — Workflow de Ortelana + RAG sobre la normativa
+# Clase 6 — Workflow + Agente con LangGraph + API
 
-El workflow de la [Clase 4](../clase_4/) respondía las consultas normativas con un texto fijo ("la derivamos al área comercial"). Hoy las responde con **RAG**: busca en la [normativa comercial](../clase_2/ortelana_normativa_comercial.md) las reglas que tienen que ver con la pregunta y el LLM responde **usando solo esas reglas** y citándolas.
+En la [Clase 5](../clase_5/), las consultas normativas se respondían con RAG: **una** pregunta, **una** fuente. Hoy las consultas las atiende un **agente**: el **modelo** elige qué herramientas usar, en qué orden y cuándo terminar. Las altas siguen por el workflow de pasos fijos de la [Clase 4](../clase_4/).
 
 ```
 Mensaje
-  ├─ 1  Acuse ......................................... 📏 Regla
-  ├─ 2  Extraer intención y datos ..................... 🤖 LLM          ┐
-  ├─ 4  Validar contrato (json.loads + Pydantic) ...... 📏 Regla        ├ Clase 3
-  ├─ 5  Validar CUIT .................................. 📏 Regla        ┘
-  ├─    Enrutar por intención ......................... 📏 Regla
-  │      ├─ CONSULTA_NORMATIVA → RAG .................. 📚 RAG + 🤖 LLM  ← NUEVO
-  │      │     ├─ algún fragmento supera el umbral → RESPONDIDA (citando la regla)
-  │      │     └─ ✋ ninguno → DERIVADO ("No tengo información oficial")
-  │      └─ otra que no es alta → DERIVADO (respuesta fija)
-  ├─ 6 a 11  el alta, igual que en la Clase 4 ......... 📏 🔧 🙋 🤖     ┘ Clase 4
+  ├─ 1, 2, 4, 5  Acuse, extraer, validar contrato y CUIT ......... 📏 🤖     (Clase 3)
+  ├─    Enrutar por intención ................................... 📏 Regla
+  │      ├─ ALTA_DISTRIBUIDOR → workflow de pasos fijos ........... 📏 🔧 🙋 🤖 (Clase 4)
+  │      ├─ CONSULTA_NORMATIVA ┐
+  │      ├─ CONSULTA_CATALOGO  ┴→ 🧭 AGENTE (LangGraph) ............. ← NUEVO
+  │      │       el MODELO elige: buscar_normativa · buscar_telas ·
+  │      │                        consultar_distribuidor · calcular_condiciones
+  │      │       ├─ responde con lo que devolvieron → RESPONDIDA
+  │      │       ├─ ✋ pidió una excepción (actuador) → ESPERANDO_DECISION → una persona decide
+  │      │       └─ ✋ sin información oficial → DERIVADO
+  │      └─ otra → DERIVADO (respuesta fija)
 ```
 
-**La idea de la clase en una línea:** el modelo no sabe la normativa de Ortelana. En vez de confiar en su memoria, **le damos el texto de la regla en el momento de la consulta**. Eso es *grounding*, y RAG es la forma más común de hacerlo.
+**La idea de la clase en una línea:** en un workflow, el desarrollador decide el camino; en un agente, el modelo decide el camino **dentro de los límites que pone el código** (qué herramientas existen, cuántas vueltas puede dar y qué acciones necesitan a una persona).
 
 ## Cómo correrlo
 
-Desde esta carpeta (`clase_5/`):
+Con **uv** (recomendado: crea el entorno e instala todo solo):
 
 ```bash
-pip install -r requirements.txt
-cp .env.example .env      # opcional: GEMINI_API_KEY para que el LLM redacte de verdad
+cd practica/clase_6
+cp .env.example .env            # opcional: GEMINI_API_KEY para usar un LLM real
 
-python app.py                           # los 12 casos del lote, con la traza de cada uno
-python app.py buscar "¿El flete a Córdoba lo pagan ustedes?"           # qué recupera y con qué similitud
-python app.py buscar "¿El flete a Córdoba lo pagan ustedes?" --todas   # sin filtro: aparece la regla DEROGADA
-python app.py comparar                  # la misma pregunta sin RAG y con RAG (Entrega 3, B.3)
-python app.py telas                     # el ejemplo del teórico: "busco algo fresco para un vestido de verano"
-python app.py indexar                   # rehace los índices (el paso OFFLINE)
-python -m pytest                        # 71 pruebas (no usan la API)
+uv run app.py                   # los 16 casos del lote, con la traza de cada uno
+uv run app.py --pausa 10        # igual, con pausa entre casos (cuenta gratuita de Gemini: error 429)
+uv run app.py agente "Soy 30-71402587-9, facturamos 400 millones. ¿Tenemos cuotas sin interés?"
+uv run app.py grafo             # el grafo del agente (Mermaid)
+uv run app.py api               # la API → abrir http://127.0.0.1:8000/docs
+uv run pytest                   # 96 pruebas (no usan la API)
 ```
 
-> ⏳ **La primera vez tarda:** descarga el modelo de embeddings (~640 MB) y lo guarda en `~/.cache/fastembed`. Después arranca en segundos.
+Con **pip**: `pip install -r requirements.txt` y después `python app.py ...` / `python -m pytest`.
 
-**Sin API key** también funciona. La **búsqueda semántica corre de verdad** (embeddings, ChromaDB, filtro y umbral): los embeddings se calculan en la compu, no en una API. Lo único simulado es el LLM: en vez de redactar, muestra el fragmento recuperado tal cual.
+> ⏳ La primera vez descarga el modelo de embeddings (~640 MB, igual que en la Clase 5). Si ya corriste la Clase 5, ya lo tenés.
+
+### Probar desde el navegador (sin terminal)
+
+1. `uv run app.py api`
+2. Abrir **http://127.0.0.1:8000/docs** (Swagger): cada endpoint tiene un botón *Try it out* con un ejemplo ya cargado.
+3. O abrir **`consultas.http`** en VS Code (extensión *REST Client*) o PyCharm: es la clase entera, request por request, con un clic en *Send Request*.
+4. Postman: *Import* → `http://127.0.0.1:8000/openapi.json`.
+
+| Endpoint | Qué hace |
+|---|---|
+| `POST /mensajes` | Un mensaje entra por el workflow completo (alta → pasos fijos; consulta → agente) |
+| `POST /mensajes/{id}/decision` | ✋ La persona decide: aprueba un legajo o una excepción |
+| `POST /agente/consultas` | Hablar directo con el agente (con `thread_id`, recuerda la conversación) |
+| `POST /agente/consultas/{thread_id}/decision` | ✋ Aprobar o rechazar la acción de alto riesgo que pidió el agente |
+| `GET /agente/grafo` | El grafo en Mermaid (pegarlo en https://mermaid.live) |
+| `GET /normativa/buscar`, `GET /telas/buscar` | La búsqueda semántica de la Clase 5, sin LLM |
+
+**El modelo por defecto es `gemini-3.1-flash-lite`** y se cambia en un solo lugar (`GEMINI_MODEL` en el `.env`). Lo elegimos midiendo: `gemini-2.5-flash` tiene **20 pedidos por día** en la cuenta gratuita y un lote completo usa unos 50; los 3.5/3.8-flash tardaban más de 60 s por llamada. La cuota es **por modelo**: si uno da 429 todo el día, cambiá a otro. Para saber qué modelo contestó de verdad (con plan B puede no ser el primero), cada respuesta del agente trae `respondio_cada_vuelta`.
+
+**Sin API key** también funciona: el agente usa un modelo **simulado** que elige herramientas con reglas fijas (palabras clave). Sirve para ver el ciclo del agente, pero **no piensa**: con una key, las decisiones las toma el modelo de verdad y pueden variar.
 
 ## Estructura
 
 ```
-clase_5/
-├── app.py                        ← el lote + las demos de RAG (buscar, comparar, telas, indexar)
+clase_6/
+├── app.py                        ← el lote + demos (agente, grafo, api)
+├── api.py                        ← NUEVO · la API (FastAPI): Swagger en /docs
+├── consultas.http                ← NUEVO · la clase guionada, request por request
+├── pyproject.toml · uv.lock      ← NUEVO · para uv (requirements.txt sigue para pip)
 ├── ortelana/
-│   ├── base_conocimiento.py      ← NUEVO · embeddings + ChromaDB: indexar (offline) y buscar (online)
-│   ├── rag.py                    ← NUEVO · la cadena RAG de LangChain: recuperar | plantilla | modelo | parser
-│   ├── workflow.py               ← CONSULTA_NORMATIVA ahora va al RAG (antes: respuesta fija)
-│   ├── extractor.py, contrato.py, reglas.py, herramientas.py, redactor.py, llm.py, config.py
-│   │                               ← igual que en la Clase 4
-│   └── cadena_lcel.py            ← el paso 2 como cadena LCEL (de la Clase 4)
+│   ├── agente.py                 ← NUEVO · el grafo de LangGraph: estado, nodos, aristas, interrupt
+│   ├── herramientas_agente.py    ← NUEVO · las 5 herramientas con @tool (el docstring es lo que lee el modelo)
+│   ├── agente_simulado.py        ← NUEVO · el "LLM" de mentira para correr sin key
+│   ├── modelos.py                ← NUEVO · el modelo con reintentos y plan B (with_retry, with_fallbacks)
+│   ├── herramientas.py           ← AMPLÍA · suma el actuador registrar_excepcion
+│   ├── workflow.py               ← CAMBIA · las consultas van al agente
+│   ├── contrato.py               ← CAMBIA · intención nueva CONSULTA_CATALOGO
+│   ├── config.py                 ← CAMBIA · el nombre del modelo en UN solo lugar
+│   └── base_conocimiento.py · rag.py · extractor.py · reglas.py · redactor.py · llm.py · cadena_lcel.py
 ├── prompts/
-│   ├── rag_v1.txt                ← NUEVO · "usá ÚNICAMENTE el contexto; si no está, decí que no sabés"
-│   ├── sin_grounding_v1.txt      ← NUEVO · la misma pregunta sin contexto, para comparar
-│   ├── extraccion_v1.txt         ← igual que en la Clase 3
-│   └── redaccion_v1.txt          ← igual que en la Clase 4
-├── datos/
-│   ├── corpus_normativa.json     ← NUEVO · 12 reglas (9 vigentes + 3 derogadas) con descripcion_semantica y metadatos
-│   ├── catalogo_telas.json       ← NUEVO · 12 telas: el ejemplo del teórico (fuera del workflow)
-│   ├── preguntas_comparacion.json← NUEVO · 4 preguntas para el antes/después
-│   ├── lote_prueba.json          ← 12 casos (los 9 de la Clase 4 + 3 consultas normativas)
-│   └── sistema_gestion.json      ← el "ERP" simulado (igual que en la Clase 4)
-├── indice_chroma/                ← se genera solo; no se sube a git
+│   ├── agente_v1.txt             ← NUEVO · las instrucciones del agente
+│   ├── extraccion_v2.txt         ← NUEVO · v1 + CONSULTA_CATALOGO
+│   └── extraccion_v1.txt · rag_v1.txt · sin_grounding_v1.txt · redaccion_v1.txt
+├── datos/                        ← lote_prueba.json: 16 casos (12 de la Clase 5 + 4 del agente)
 ├── tests/
-│   ├── test_rag.py               ← NUEVO · recuperación, filtro, umbral y cadena
-│   ├── test_workflow.py, test_contrato.py
-│   └── conftest.py               ← las pruebas nunca llaman a una API
-└── docs/                         ← los informes del TP, acumulados hasta esta clase
-    ├── ortelana_entrega_1_informe.md   ← Entrega 1 (Clase 2), copia de referencia
-    ├── ortelana_entrega_2_informe.md   ← Entrega 2 (Clase 3), copia de referencia
-    └── ortelana_entrega_3_informe.md   ← Entrega 3: Parte A (Clase 4) + Parte B (hoy); la C, en la Clase 6
+│   ├── test_agente.py            ← NUEVO · 2 herramientas, loops, pausa humana
+│   ├── test_api.py               ← NUEVO · la API de punta a punta
+│   └── test_workflow.py · test_rag.py · test_contrato.py · conftest.py
+└── docs/                         ← Entregas 1 y 2 (copias) + Entrega 3 completa (A, B y C)
 ```
 
-## Qué cambia respecto de la Clase 4
+## Qué cambia respecto de la Clase 5
 
-| | Clase 4 | Clase 5 |
+| | Clase 5 | Clase 6 |
 |---|---|---|
-| **`CONSULTA_NORMATIVA`** | Respuesta fija: "la derivamos al área comercial" | RAG: responde citando la regla, o dice "No tengo información oficial" |
-| **Estados posibles** | 6 | 7: se suma `RESPONDIDA` |
-| **Base de conocimiento** | Ninguna | ChromaDB con la normativa (12 documentos) y el catálogo de telas (12) |
-| **LangChain** | Opcional (`cadena_lcel.py`) | **La cadena RAG está hecha con LangChain** (`rag.py`) |
-| **Puntos de control** | 4 | 5: se suma el **umbral de similitud** |
-| **Lote** | 9 casos | 12 casos |
+| **Consultas** | RAG: una pregunta, una fuente | **Agente**: el modelo combina varias herramientas |
+| **¿Quién decide el camino?** | El desarrollador, siempre | Altas: el desarrollador. Consultas: el **modelo** |
+| **Alcance** | El stock fuera del MVP | Intención nueva `CONSULTA_CATALOGO`: qué telas hay y si tienen stock (no cantidades) |
+| **Estados** | 7 | 8: se suma `ESPERANDO_DECISION` |
+| **Puntos de control** | 5 | 7: límite de iteraciones y freno humano antes de un actuador |
+| **Modelo** | Uno; si falla, se deriva | Plan B: reintento → otro proveedor → simulación |
+| **Cómo se prueba** | Terminal | Terminal, **Swagger**, **`consultas.http`**, Postman |
+| **Lote** | 12 casos | 16 casos |
+| **Pruebas** | 71 | 96 |
 
 ## Los casos nuevos del lote
 
 | # | Caso | Termina en | Qué enseña |
 |---|---|---|---|
-| 8 | Consulta normativa (flete a Córdoba) | `RESPONDIDA` | Antes era `DERIVADO`. La versión **derogada** de la regla decía lo contrario: el filtro `vigente=True` la deja afuera |
-| 10 | Consulta con sinónimos | `RESPONDIDA` | "Transporte de la mercadería" encuentra la regla del "flete": busca por **significado** |
-| 11 | Consulta de documentación | `RESPONDIDA` | NOR-DOC se usa para **informar** (RAG) y para **decidir** (`reglas.py`) |
-| 12 | Consulta sin respuesta (criptomonedas) | `DERIVADO` | Nada supera el umbral: **el LLM ni se llama**. Sin RAG, el modelo lo inventa |
+| 9 | ¿Tienen stock de denim azul? Necesito 15 rollos | `RESPONDIDA` | Antes `DERIVADO`. Dice **qué** hay con stock, no confirma **cuánto**: la base vectorial no es el ERP |
+| 13 | Grupo Norte: ¿nos corresponden cuotas sin interés? | `RESPONDIDA` | **El test del teórico:** dos herramientas (`calcular_condiciones` + `buscar_normativa`) |
+| 14 | Tela fresca con stock + ¿a cuántos días me la financian? | `RESPONDIDA` | Tres fuentes en una consulta |
+| 15 | Pampa pide 60 días aunque tiene deuda | `ESPERANDO_DECISION` | Un **actuador**: el grafo se pausa hasta que decide una persona |
+| 16 | Reclamo por rollos manchados | `DERIVADO` | Fuera de alcance: no pasa por el agente |
 
 ## Decisiones de diseño que vale la pena discutir en clase
 
-- **El RAG informa, las reglas deciden.** NOR-CAT-B está en el corpus para *responder preguntas* ("¿cuánto crédito me dan en B?"). La categoría de un alta la sigue calculando `reglas.py`. Un texto recuperado por similitud no es una fuente confiable para una decisión con plata de por medio.
-- **Un documento por regla.** El *chunking* se hizo a mano: cada regla es una unidad de sentido. Cortar el documento cada 500 caracteres partiría reglas por la mitad.
-- **Lo que se filtra va en metadatos.** `vigente`, `seccion` y `en_stock` son metadatos: se comparan exacto. Lo que se busca por significado va en `descripcion_semantica`. Probá `python app.py telas "tela de jean"`: "jean" está solo en los metadatos, y por eso no lo encuentra.
-- **El umbral es una decisión, no un número mágico.** Con este corpus y este modelo, lo que está en la normativa da 0.38 o más, y lo que no está, 0.30-0.32. Por eso 0.35. Con otro modelo hay que recalibrarlo.
-- **Dos capas contra la invención.** El umbral evita llamar al LLM sin contexto. Si algo pasa el umbral pero no responde la pregunta, el prompt le pide decir *"No tengo información oficial"*, y el workflow lo deriva igual.
-- **Embeddings en la compu, no en una API.** Son gratis, funcionan sin conexión y sin key, y el modelo (`jina-embeddings-v2-base-es`) está entrenado en español. Con el modelo que trae ChromaDB por defecto (en inglés), la búsqueda acertaba 3 de 7 preguntas de prueba; con este, 6 de 7.
+- **Workflow y agente conviven.** Las altas tienen consecuencia financiera y un orden que fija la normativa: workflow. Las consultas son abiertas e impredecibles: agente. Es la tabla de cierre de la Clase 4, hecha código.
+- **El agente no decide plata.** Puede *calcular* condiciones, pero con la herramienta `calcular_condiciones`, que llama a `reglas.py`. El prompt le prohíbe calcular por su cuenta.
+- **Sensor vs. actuador.** Las 4 herramientas que leen las ejecuta el agente solo. La única que escribe (`solicitar_excepcion_comercial`) **no la ejecuta el agente**: el grafo la desvía al nodo `revision_humana`, que se pausa con `interrupt()`.
+- **El docstring es la interfaz con el modelo.** Con Gemini real, el agente buscaba en la normativa con palabras sueltas ("flete Córdoba") y la similitud daba 0.11 (no superaba el umbral). Con la pregunta completa da 0.42. La solución fue **reescribir el docstring**: *"pasale una pregunta completa, nunca palabras sueltas"*.
+- **El código pone los límites.** `MAX_ITERACIONES = 6` corta los loops; el `recursion_limit` de LangGraph es la segunda red.
+- **Plan B para el modelo.** Los modelos se retiran, se saturan o se quedan sin cuota. `with_retry` + `with_fallbacks` lo resuelven sin tocar la cadena ni el grafo.
 
-## ¿Y LangChain?
+## Qué viene en la Clase 7
 
-`rag.py` arma el RAG como una cadena LCEL. Es la misma idea de la Clase 4 (`plantilla | modelo | parser`) con **un paso nuevo adelante**: recuperar el contexto.
-
-```python
-cadena = RunnableParallel(pregunta=RunnablePassthrough(), documentos=recuperar).assign(
-    respuesta=RunnableBranch(
-        (no_hay_contexto, lambda x: "No tengo información oficial..."),   # ✋ el umbral
-        armar_contexto | plantilla | modelo | StrOutputParser(),
-    )
-)
-```
-
-Lo que aporta LangChain acá: `Document` (texto + metadatos), la interfaz `Embeddings`, `Chroma` como base vectorial, `ChatPromptTemplate` y el modelo intercambiable (Gemini, OpenAI o el simulado, sin cambiar la cadena). La Clase 6 se apoya en todo esto: LangGraph está construido sobre LangChain.
-
-## Qué viene en la Clase 6
-
-Hoy el RAG responde **una** pregunta con **una** fuente. Si un distribuidor pregunta *"¿con mi facturación me corresponden cuotas sin interés?"*, hace falta consultar el sistema de gestión (la herramienta), aplicar las reglas **y** buscar en la normativa, en el orden que convenga. En la Clase 6 es el **modelo** el que decide qué herramienta usar: eso es un **agente**.
+Todo junto y endurecido: la matriz de pruebas (incluida la manipulación y lo fuera de dominio), guardrails en la entrada y la salida, el registro con la versión del prompt y la ficha de riesgos. Es la Entrega 4: la versión que se defiende en la Clase 8.

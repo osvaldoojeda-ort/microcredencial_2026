@@ -2,7 +2,8 @@
 El workflow del onboarding: la llamada suelta de la Clase 3 convertida en una SECUENCIA de pasos.
 
 El orden de los pasos lo fija EL DESARROLLADOR (este archivo). El modelo no decide qué paso
-sigue: solo interviene en los pasos marcados [LLM]. Esa es la diferencia con un agente (Clase 6).
+sigue: solo interviene en los pasos marcados [LLM]. Las CONSULTAS, en cambio, van a un agente
+(agente.py), donde el modelo sí decide qué hacer. Clase 6: workflow y agente conviven.
 
     Mensaje
       │
@@ -12,9 +13,11 @@ sigue: solo interviene en los pasos marcados [LLM]. Esa es la diferencia con un 
       ├─ 5  Validar el CUIT (dígito verificador) ........... [Regla]     ┘
       │       └─ ✋ si falla → REVISION_HUMANA
       ├─    Enrutar según la intención ..................... [Regla]
-      │       ├─ CONSULTA_NORMATIVA → RAG sobre la normativa ... [RAG + LLM]   ← NUEVO en la Clase 5
-      │       │     ├─ hay contexto sobre el umbral → RESPONDIDA (citando la regla)
-      │       │     └─ ✋ no hay → DERIVADO ("No tengo información oficial")
+      │       ├─ CONSULTA_NORMATIVA o CONSULTA_CATALOGO → AGENTE ... [Agente]   ← NUEVO en la Clase 6
+      │       │     el MODELO elige las herramientas (normativa, telas, sistema, condiciones)
+      │       │     ├─ responde con lo que devolvieron → RESPONDIDA
+      │       │     ├─ ✋ pidió una excepción (alto riesgo) → ESPERANDO_DECISION (una persona decide)
+      │       │     └─ ✋ no hay información oficial → DERIVADO
       │       └─ otra que no es ALTA_DISTRIBUIDOR → DERIVADO (respuesta fija)
       ├─    ¿Están los datos mínimos? ...................... [Regla]
       ├─ 6  Verificar documentación (NOR-DOC) .............. [Regla]
@@ -30,19 +33,20 @@ así que usamos los documentos que el distribuidor DICE que adjunta.
 
 Estados posibles al terminar:
     REVISION_HUMANA        → algo falló (extracción o CUIT): una persona revisa el mensaje original
-    RESPONDIDA             → consulta normativa respondida con RAG, citando la regla (Clase 5)
+    RESPONDIDA             → consulta respondida por el agente con sus herramientas (Clase 5: RAG; Clase 6: agente)
+    ESPERANDO_DECISION     → el agente pidió una acción de alto riesgo: espera a una persona (Clase 6)
     DERIVADO               → no es un alta, o la normativa no cubre la consulta: respuesta fija
     PENDIENTE              → faltan datos o documentos: se le pide al distribuidor (no se rechaza)
     PENDIENTE_APROBACION   → legajo completo, esperando al Jefe de Administración (NOR-APROB)
     APROBADA / RECHAZADA   → la persona decidió y se redactó la respuesta
 """
 
+import json
 from typing import Optional
 
-from .base_conocimiento import UMBRAL_SIMILITUD
+from . import agente
 from .extractor import procesar_mensaje
 from .herramientas import consultar_sistema_gestion
-from .rag import SIN_INFORMACION, responder_consulta
 from .redactor import NOMBRES_FALTANTES, formatear_pesos, redactar_respuesta
 from .reglas import determinar_condiciones, normalizar_categoria, verificar_documentacion
 
@@ -102,8 +106,8 @@ def workflow_onboarding(mensaje: str, simulacion: Optional[str] = None) -> dict:
     traza.registrar("4-5", "Regla", "Validar contrato y CUIT", f"✅ {r.get('regla_cuit', 'OK')}")
 
     # ── Enrutamiento [Regla]: el CÓDIGO decide el camino según la intención ────
-    if datos["intencion"] == "CONSULTA_NORMATIVA":
-        return _responder_con_rag(traza, datos, mensaje)            # NUEVO en la Clase 5
+    if datos["intencion"] in ("CONSULTA_NORMATIVA", "CONSULTA_CATALOGO"):
+        return _responder_con_agente(traza, datos, mensaje)         # NUEVO en la Clase 6
     if datos["intencion"] != "ALTA_DISTRIBUIDOR":
         respuesta = RESPUESTAS_FIJAS[datos["intencion"]]
         traza.registrar("—", "Regla", "Enrutar por intención", f"{datos['intencion']} → respuesta fija")
@@ -167,28 +171,63 @@ def workflow_onboarding(mensaje: str, simulacion: Optional[str] = None) -> dict:
     return _terminar(traza, "PENDIENTE_APROBACION", legajo=legajo)
 
 
-def _responder_con_rag(traza: Traza, datos: dict, mensaje: str) -> dict:
+def _responder_con_agente(traza: Traza, datos: dict, mensaje: str) -> dict:
     """
-    CONSULTA_NORMATIVA (Clase 5): en vez de la respuesta fija, se busca en la normativa y se responde
-    citando la regla. Si la normativa no dice nada sobre el tema, NO se inventa: se deriva.
+    Clase 6: las consultas las atiende el AGENTE. Acá el workflow le CEDE el control al modelo:
+    no sabemos de antemano qué herramientas va a usar ni en qué orden. Lo que sí controla el código:
+    el límite de vueltas, el freno humano para lo de alto riesgo y el registro de lo que hizo.
     """
-    traza.registrar("—", "Regla", "Enrutar por intención", "CONSULTA_NORMATIVA → RAG sobre la normativa")
-    r = responder_consulta(mensaje)
+    traza.registrar("—", "Regla", "Enrutar por intención", f"{datos['intencion']} → agente")
+    r = agente.consultar(mensaje)
+    for i, paso in enumerate(r["registro"], start=1):  # A1, A2…: los pasos que ELIGIÓ el modelo
+        traza.registrar(f"A{i}", "Agente", paso["herramienta"], _resumir(paso["resultado"]))
 
-    candidatos = "  ".join(f"{cid} {sim:.2f}{'✅' if ok else '✗'}" for cid, sim, ok in r["candidatos"])
-    traza.registrar("—", "RAG", f"Buscar en la normativa (umbral {UMBRAL_SIMILITUD})", candidatos or r["origen"])
+    if r["estado"] == "ESPERANDO_DECISION":
+        traza.registrar("—", "Humano", "Acción de alto riesgo", f"⏸ {r['pendiente']['herramienta']}: espera decisión")
+        return _terminar(traza, "ESPERANDO_DECISION", datos=datos, thread_id=r["thread_id"],
+                         pendiente=r["pendiente"], origen=r["origen"])
+    if r["estado"] == "RESPONDIDA":
+        traza.registrar("—", "LLM", "Responder con lo que devolvieron las herramientas", r["origen"])
+        return _terminar(traza, "RESPONDIDA", datos=datos, thread_id=r["thread_id"],
+                         respuesta={"texto": r["respuesta"], "origen": f"AGENTE · {r['origen']}",
+                                    "herramientas": [p["herramienta"] for p in r["registro"]]})
 
-    if r["fuentes"] and r["texto"] and not r["texto"].startswith(SIN_INFORMACION):
-        traza.registrar("—", "LLM", "Responder con el contexto recuperado", r["origen"])
-        return _terminar(traza, "RESPONDIDA", datos=datos,
-                         respuesta={"texto": r["texto"], "origen": f"RAG · {r['origen']}", "fuentes": r["fuentes"]})
-
-    # ✋ Punto de control: la normativa no responde esto → no se inventa, se deriva
-    motivo = r["origen"] if not r["fuentes"] else "el modelo no encontró la respuesta en el contexto"
-    traza.registrar("—", "Regla", "Sin información oficial", f"✋ {motivo}")
+    # ✋ Punto de control: sin información oficial (o fallaron todos los modelos) → no se inventa, se deriva
+    motivo = r.get("error") or "el agente no encontró información oficial"
+    traza.registrar("—", "Regla", "Sin información oficial", f"✋ {motivo}"[:90])
     return _terminar(traza, "DERIVADO", datos=datos, motivo=motivo,
-                     respuesta={"texto": f"{SIN_INFORMACION} {RESPUESTAS_FIJAS['CONSULTA_NORMATIVA']}",
-                                "origen": "RESPUESTA FIJA (la normativa no cubre la consulta)"})
+                     respuesta={"texto": f"{agente.SIN_INFORMACION} {RESPUESTAS_FIJAS['CONSULTA_NORMATIVA']}",
+                                "origen": "RESPUESTA FIJA (el agente no encontró información oficial)"})
+
+
+def registrar_decision_agente(resultado: dict, aprobada: bool, aprobador: str, motivo: Optional[str] = None) -> dict:
+    """La persona decide sobre la acción de alto riesgo que pidió el agente, y el agente termina de responder."""
+    if resultado["estado"] != "ESPERANDO_DECISION":
+        raise ValueError(f"No hay nada que decidir: el estado es {resultado['estado']}")
+    r = agente.decidir(resultado["thread_id"], aprobada, aprobador, motivo)
+    traza = Traza()
+    traza.pasos = list(resultado["traza"])
+    traza.registrar("—", "Humano", "Decisión sobre la excepción",
+                    f"{'✅ aprobada' if aprobada else '❌ rechazada'} por {aprobador}")
+    traza.registrar("—", "LLM", "Responder con la decisión", r["origen"])
+    return _terminar(traza, "APROBADA" if aprobada else "RECHAZADA", datos=resultado.get("datos"),
+                     thread_id=r["thread_id"], aprobador=aprobador,
+                     respuesta={"texto": r["respuesta"], "origen": f"AGENTE · {r['origen']}"})
+
+
+def _resumir(resultado: str) -> str:
+    """Una línea con lo que devolvió la herramienta, para la traza."""
+    try:
+        datos = json.loads(resultado)
+    except (json.JSONDecodeError, TypeError):
+        return str(resultado)[:70]
+    if isinstance(datos, list):
+        return "  ".join(f"{d.get('codigo') or d.get('tela')} {d.get('similitud', '')}" for d in datos)[:70]
+    if "categoria" in datos:
+        return f"categoría {datos['categoria']}, {datos['plazo_dias']} días ({', '.join(datos['reglas_aplicadas'])})"
+    if "es_cliente" in datos:
+        return f"{'cliente' if datos['es_cliente'] else 'nuevo'}, deuda {datos.get('dias_deuda_vencida', 0)} días"
+    return (datos.get("resultado") or datos.get("estado") or datos.get("error") or str(datos))[:70]
 
 
 def _pedir_faltantes(traza: Traza, datos: dict, faltantes: list[str], alertas: list[str]) -> dict:

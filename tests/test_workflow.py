@@ -1,7 +1,7 @@
 """
 Pruebas de las reglas, la herramienta y el workflow. No llaman a ninguna API: corren siempre, gratis.
 
-    python -m pytest            (desde la carpeta clase_5)
+    python -m pytest            (desde la carpeta clase_6)   ·   con uv: uv run pytest
 """
 
 import json

@@ -36,7 +36,7 @@ MODELO_EMBEDDINGS = os.getenv("EMBEDDINGS_MODEL", "jinaai/jina-embeddings-v2-bas
 CACHE_MODELOS = Path.home() / ".cache" / "fastembed"
 CARPETA_INDICE = RAIZ_PROYECTO / "indice_chroma"
 
-K = 3                 # cuántos fragmentos se recuperan
+K = 3                   # cuántos fragmentos se recuperan
 UMBRAL_SIMILITUD = 0.35  # por debajo de esto, "no tenemos información oficial"
 # Calibrado con este corpus y este modelo: lo que SÍ está en la normativa da 0.38 o más; lo que no
 # está (criptomonedas, horarios) da 0.30-0.32. Si se cambia el modelo de embeddings, hay que recalibrarlo.

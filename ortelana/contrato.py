@@ -18,6 +18,7 @@ Intencion = Literal[
     "COMPLETAR_DOCUMENTACION",
     "CONSULTA_ESTADO",
     "CONSULTA_NORMATIVA",
+    "CONSULTA_CATALOGO",   # Clase 6: ampliación del alcance (telas y stock, sin confirmar cantidades)
     "FUERA_DE_ALCANCE",
 ]
 
